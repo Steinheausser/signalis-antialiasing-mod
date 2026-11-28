@@ -1,6 +1,9 @@
 # SIGNALIS Anti-Aliasing Mod (FSR 4 / FSR 3.1 / DLSS Native AA)
 
-A **ReShade 6.x Add-on** (inspired by [Luma-Framework](https://github.com/Filoppi/Luma-Framework) and [OptiScaler](https://github.com/cdozdil/OptiScaler)) that adds **temporal Native Anti-Aliasing (DLAA)** to **SIGNALIS** using **AMD FSR 4**, **AMD FSR 3.1**, or **NVIDIA DLSS**—while **100% preserving the game's low-resolution 360p pixelated art style** and **coexisting seamlessly with [RenoDX HDR](https://github.com/clshortfuse/renodx)**.
+> [!WARNING]
+> **This is not the original art style.** Vanilla SIGNALIS intentionally renders without anti-aliasing for a raw, crisp PS1/retro look. This mod is **strictly for experimentation** and personal preference—expect temporal smoothing of raw pixel edges that differs from the developers' original presentation.
+
+A **ReShade 6.x Add-on** (inspired by [Luma-Framework](https://github.com/Filoppi/Luma-Framework) and [OptiScaler](https://github.com/cdozdil/OptiScaler)) that adds **temporal Native Anti-Aliasing (DLAA)** to **SIGNALIS** using **AMD FSR 4**, **AMD FSR 3.1**, or **NVIDIA DLSS**—while keeping the game's `640×360` render grid and **coexisting seamlessly with [RenoDX HDR](https://github.com/clshortfuse/renodx)**.
 
 > **Why does SIGNALIS need this?**  
 > Vanilla SIGNALIS renders its 3D world directly into a `640×360` render target (`MainScreen`) with **no anti-aliasing** (`MSAA = 0`, no TAA/FXAA/SMAA). On modern high-resolution displays, thin 3D lines, diagonal edges, and distant geometry shimmer and crawl heavily whenever the camera moves.  
