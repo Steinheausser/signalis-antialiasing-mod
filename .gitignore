@@ -1,0 +1,20 @@
+# Build outputs & binaries
+build/
+release/
+captures/
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.addon64
+*.log
+
+# IDE / OS
+.vs/
+.vscode/
+*.user
+Thumbs.db
+.DS_Store
