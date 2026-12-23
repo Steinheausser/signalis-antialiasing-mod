@@ -15,6 +15,7 @@ struct CameraFrameInfo {
     float fovVertRad = 0.64577f;
     float nearPlane = 0.3f;
     float farPlane = 50.0f;
+    bool ortho = false;   // orthographic camera: hardware depth is linear, clip.w == 1
     float jitterX = 0.0f; // in pixels, [-0.5, +0.5]
     float jitterY = 0.0f;
     bool reset = false;
@@ -35,7 +36,7 @@ public:
     bool IsReady() const { return m_ready; }
 
     // Must be called on Unity's Main Thread (e.g., from WndProc before PlayerLoop renders).
-    // Enables Depth|MotionVectors on active 3D perspective camera(s) targeting MainScreen,
+    // Enables Depth|MotionVectors on the active 3D camera (perspective or orthographic) targeting MainScreen,
     // applies Halton sub-pixel jitter (with unjittered nonJitteredProjectionMatrix),
     // and fills out CameraFrameInfo.
     CameraFrameInfo UpdateMainThread(bool enableDlaa, int jitterPhases, float jitterScale, float jitterSignX, float jitterSignY);
@@ -46,7 +47,7 @@ public:
 
 private:
     bool ResolveMethods();
-    void* FindActive3DCamera(std::string& outName, int& outW, int& outH, float& outFovDeg, float& outNear, float& outFar);
+    void* FindActive3DCamera(std::string& outName, int& outW, int& outH, float& outFovDeg, float& outNear, float& outFar, bool& outOrtho);
 
     bool m_ready = false;
     HMODULE m_ga = nullptr;

@@ -206,7 +206,7 @@ bool FSRBackend::Draw(ID3D11DeviceContext* ctx, const SRDrawData& draw) {
          cd.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS ? DXGI_FORMAT_R16G16B16A16_FLOAT : cd.Format);
 
     if (!m_interop.CopyColorToShared(ctx, draw.colorIn, m_texColor, needLinearize)) return false;
-    if (!m_interop.CopyDepthToShared(ctx, draw.depth, m_texDepth)) return false;
+    if (!m_interop.CopyDepthToShared(ctx, draw.depth, m_texDepth, draw.ortho, draw.nearPlane, draw.farPlane)) return false;
 
     float effMvScaleX = draw.mvScaleX;
     float effMvScaleY = draw.mvScaleY;

@@ -209,7 +209,7 @@ bool IL2CPPBridge::ResolveMethods() {
     return true;
 }
 
-void* IL2CPPBridge::FindActive3DCamera(std::string& outName, int& outW, int& outH, float& outFovDeg, float& outNear, float& outFar) {
+void* IL2CPPBridge::FindActive3DCamera(std::string& outName, int& outW, int& outH, float& outFovDeg, float& outNear, float& outFar, bool& outOrtho) {
     void* exc = nullptr;
     auto* arr = reinterpret_cast<Il2CppArray*>(p_invoke(m_getAllCameras, nullptr, nullptr, &exc));
     if (!arr || exc) return nullptr;
@@ -220,7 +220,13 @@ void* IL2CPPBridge::FindActive3DCamera(std::string& outName, int& outW, int& out
         if (!cam) continue;
 
         bool ortho = true;
-        if (!InvokeUnbox(m_camGetOrtho, cam, ortho) || ortho) continue;
+        if (!InvokeUnbox(m_camGetOrtho, cam, ortho)) continue;
+        if (ortho) {
+            // The normal gameplay camera is orthographic. The game itself asks for a depth texture on it,
+            // and on none of the 2D/menu/overlay cameras. A perspective camera, if there is one, wins.
+            int dtm = 0;
+            if (bestCam || !InvokeUnbox(m_camGetDTM, cam, dtm) || !(dtm & 1)) continue;
+        }
 
         // Check targetTexture == "MainScreen" (SIGNALIS's 3D low-res target, e.g. 640x360)
         exc = nullptr;
@@ -242,9 +248,9 @@ void* IL2CPPBridge::FindActive3DCamera(std::string& outName, int& outW, int& out
 
         exc = nullptr;
         outName = ReadIl2CppStr(p_invoke(m_objGetName, cam, nullptr, &exc));
-        outW = pw; outH = ph; outFovDeg = fov; outNear = zn; outFar = zf;
+        outW = pw; outH = ph; outFovDeg = fov; outNear = zn; outFar = zf; outOrtho = ortho;
         bestCam = cam;
-        break;
+        if (!ortho) break;
     }
     return bestCam;
 }
@@ -257,7 +263,8 @@ CameraFrameInfo IL2CPPBridge::UpdateMainThread(bool enableDlaa, int jitterPhases
     std::string camName;
     int w = 0, h = 0;
     float fovDeg = 37.0f, zn = 0.3f, zf = 50.0f;
-    void* cam = FindActive3DCamera(camName, w, h, fovDeg, zn, zf);
+    bool ortho = false;
+    void* cam = FindActive3DCamera(camName, w, h, fovDeg, zn, zf, ortho);
     if (!cam) {
         m_prevCam = nullptr;
         m_hasPrevPose = false;
@@ -285,13 +292,18 @@ CameraFrameInfo IL2CPPBridge::UpdateMainThread(bool enableDlaa, int jitterPhases
         void* args[1] = { &newDtm };
         exc = nullptr;
         p_invoke(m_camSetDTM, cam, args, &exc);
-        LogInfo("Enabled Depth|MotionVectors on 3D camera '%s' (%dx%d, fov=%.1f)", camName.c_str(), w, h, fovDeg);
+        LogInfo("Enabled Depth|MotionVectors on 3D camera '%s' (%dx%d, %s)", camName.c_str(), w, h, ortho ? "orthographic" : "perspective");
     }
 
     // Read base unjittered projection matrix & view matrix to build exact camera reprojection matrix
     Mat4x4 baseProj = {};
     if (!InvokeUnbox(m_camGetProj, cam, baseProj))
         return info;
+
+    if (ortho && fabsf(baseProj.m[5]) > 1e-6f) {
+        // The backends want a field of view: use the one that covers the same height at mid depth
+        fovDeg = 2.0f * atanf(1.0f / (fabsf(baseProj.m[5]) * 0.5f * (zn + zf))) * (180.0f / 3.14159265358979f);
+    }
 
     // Detect camera switch or large cut/teleport for temporal history reset
     bool needReset = (cam != m_prevCam);
@@ -328,7 +340,9 @@ CameraFrameInfo IL2CPPBridge::UpdateMainThread(bool enableDlaa, int jitterPhases
                     float dz = pos.z - m_prevPos[2];
                     float distSq = dx * dx + dy * dy + dz * dz;
                     float dot = fwd.x * m_prevFwd[0] + fwd.y * m_prevFwd[1] + fwd.z * m_prevFwd[2];
-                    if (distSq > 4.0f || dot < 0.85f) {
+                    // An orthographic view only jumps when it moves by a good part of the screen height
+                    float maxDist = ortho && fabsf(baseProj.m[5]) > 1e-6f ? 0.5f / fabsf(baseProj.m[5]) : 2.0f;
+                    if (distSq > maxDist * maxDist || dot < 0.85f) {
                         needReset = true;
                     }
                 }
@@ -360,8 +374,16 @@ CameraFrameInfo IL2CPPBridge::UpdateMainThread(bool enableDlaa, int jitterPhases
     // ndc.y by -(2*jyPx/h) => m12 += (2*jyPx/h).
     // We parameterize with jitterSignX/Y for exact empirical calibration.
     Mat4x4 jitProj = baseProj;
-    jitProj.m[8]  += jitterSignX * (2.0f * jxPx) / (float)w;
-    jitProj.m[9]  += jitterSignY * (2.0f * jyPx) / (float)h;
+    const float ndcJx = jitterSignX * (2.0f * jxPx) / (float)w;
+    const float ndcJy = jitterSignY * (2.0f * jyPx) / (float)h;
+    if (ortho) {
+        // clip.w == 1, so the shift goes into the translation column (m03 = m[12], m13 = m[13]) with the opposite sign
+        jitProj.m[12] -= ndcJx;
+        jitProj.m[13] -= ndcJy;
+    } else {
+        jitProj.m[8] += ndcJx;
+        jitProj.m[9] += ndcJy;
+    }
     {
         void* args[1] = { &jitProj };
         exc = nullptr;
@@ -380,6 +402,7 @@ CameraFrameInfo IL2CPPBridge::UpdateMainThread(bool enableDlaa, int jitterPhases
     info.fovVertRad = fovDeg * (3.14159265358979f / 180.0f);
     info.nearPlane = zn;
     info.farPlane = zf;
+    info.ortho = ortho;
     info.jitterX = jxPx;
     info.jitterY = jyPx;
     info.reset = needReset;
@@ -405,7 +428,8 @@ void IL2CPPBridge::ApplyTestCameraMotion(float dx, float dy, float dz) {
     std::string camName;
     int w = 0, h = 0;
     float fov = 0, zn = 0, zf = 0;
-    void* cam = FindActive3DCamera(camName, w, h, fov, zn, zf);
+    bool ortho = false;
+    void* cam = FindActive3DCamera(camName, w, h, fov, zn, zf, ortho);
     if (!cam) return;
     void* exc = nullptr;
     void* tf = p_invoke(m_compGetTransform, cam, nullptr, &exc);

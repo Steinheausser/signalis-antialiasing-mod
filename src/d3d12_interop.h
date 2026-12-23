@@ -31,7 +31,8 @@ public:
     bool EnsureSharedTexture(SharedTexture& tex, UINT w, UINT h, DXGI_FORMAT fmt, bool uav);
 
     // Copies DX11 depth texture (R32G8X24_TYPELESS / R24G8_TYPELESS / R32_TYPELESS) into R32_FLOAT shared texture.
-    bool CopyDepthToShared(ID3D11DeviceContext* ctx11, ID3D11Texture2D* depthSrc, SharedTexture& dstDepth);
+    bool CopyDepthToShared(ID3D11DeviceContext* ctx11, ID3D11Texture2D* depthSrc, SharedTexture& dstDepth,
+                           bool ortho = false, float nearPlane = 0.0f, float farPlane = 1.0f);
 
     // Luma-style camera motion vector fill from hardware depth + reprojMat, preserving non-zero Unity per-object MVs.
     // Writes exact pixel-space MVs (prevPx - currPx) into dstMV (R16G16_FLOAT).

@@ -16,12 +16,16 @@ constexpr GUID IID_ReshadeUnwrappedObject = { 0x7f2c9a11, 0x3b4e, 0x4d6a, { 0x81
 static const char* kCopyDepthHLSL = R"(
 Texture2D<float> srcDepth : register(t0);
 RWTexture2D<float> dstDepth : register(u0);
+cbuffer DepthCB : register(b0) { float4 params; }; // x = near, y = far, z = 1 if orthographic
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint w, h;
     dstDepth.GetDimensions(w, h);
     if (id.x >= w || id.y >= h) return;
-    dstDepth[id.xy] = srcDepth.Load(int3(id.xy, 0));
+    float d = srcDepth.Load(int3(id.xy, 0));
+    // FSR expects perspective depth (near / viewZ). Orthographic reversed-Z depth is linear, so convert it.
+    if (params.z > 0.5) d = params.x / lerp(params.y, params.x, d);
+    dstDepth[id.xy] = d;
 }
 )";
 
@@ -331,7 +335,8 @@ bool D3D12Interop::EnsureSharedTexture(SharedTexture& tex, UINT w, UINT h, DXGI_
     return true;
 }
 
-bool D3D12Interop::CopyDepthToShared(ID3D11DeviceContext* ctx11, ID3D11Texture2D* depthSrc, SharedTexture& dstDepth) {
+bool D3D12Interop::CopyDepthToShared(ID3D11DeviceContext* ctx11, ID3D11Texture2D* depthSrc, SharedTexture& dstDepth,
+                                     bool ortho, float nearPlane, float farPlane) {
     D3D11_TEXTURE2D_DESC dd = {};
     depthSrc->GetDesc(&dd);
     if (!EnsureSharedTexture(dstDepth, dd.Width, dd.Height, DXGI_FORMAT_R32_FLOAT, true))
@@ -356,6 +361,9 @@ bool D3D12Interop::CopyDepthToShared(ID3D11DeviceContext* ctx11, ID3D11Texture2D
     ID3D11ShaderResourceView* srv = m_cachedDepthSrv.Get();
     ID3D11UnorderedAccessView* uav = dstDepth.uav11.Get();
     ctx11->OMSetRenderTargets(0, nullptr, nullptr);
+    float cb[20] = { nearPlane, farPlane, ortho ? 1.0f : 0.0f }; // shares the motion vector fill's buffer
+    ctx11->UpdateSubresource(m_cbMvFill.Get(), 0, nullptr, cb, 0, 0);
+    ctx11->CSSetConstantBuffers(0, 1, m_cbMvFill.GetAddressOf());
     ctx11->CSSetShader(m_csCopyDepth.Get(), nullptr, 0);
     ctx11->CSSetShaderResources(0, 1, &srv);
     ctx11->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);

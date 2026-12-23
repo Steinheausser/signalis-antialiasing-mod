@@ -93,6 +93,8 @@ struct HdrBoost {
     ComPtr<ID3D11ComputeShader> cs, csCover; ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11Texture2D> cover; ComPtr<ID3D11UnorderedAccessView> coverUav;
     ComPtr<ID3D11Texture2D> in, out; ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11UnorderedAccessView> uav;
+    ComPtr<ID3D11Texture2D> pre; ComPtr<ID3D11ShaderResourceView> preSrv;
+    ID3D11Texture2D* preScene = nullptr; // scene that `pre` was copied from this frame, identity only
     UINT w = 0, h = 0; bool failed = false; uint64_t runs = 0;
 };
 
@@ -282,6 +284,10 @@ static bool ReadbackRGB(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Textu
                 dst[0] = (uint8_t)(std::clamp(vx, 0.0f, 1.0f) * 255.0f);
                 dst[1] = (uint8_t)(std::clamp(vy, 0.0f, 1.0f) * 255.0f);
                 dst[2] = 128;
+            } else if (d.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS) {
+                // Scene target promoted to FP16 (upgrade.inl): still gamma-encoded, 1.0 = paper white
+                const uint16_t* p = (const uint16_t*)(row + x * 8);
+                for (int c = 0; c < 3; ++c) dst[c] = (uint8_t)(std::clamp(HalfToFloat(p[c]), 0.0f, 1.0f) * 255.0f + 0.5f);
             } else if (d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
                 const uint16_t* p = (const uint16_t*)(row + x * 8);
                 auto to8 = [](float f) -> uint8_t {
@@ -450,6 +456,8 @@ struct D3D11StateGuard {
     }
 };
 
+static void SaveSceneBeforeAA(DeviceState& ds, ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex);
+
 // ---- Execute Super Resolution DLAA ----
 static void RunDLAA(DeviceState& ds, ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     std::lock_guard<std::mutex> srLk(ds.mtx);
@@ -539,12 +547,14 @@ static void RunDLAA(DeviceState& ds, ID3D11Device* dev, ID3D11DeviceContext* ctx
     dd.fovVertRad = ci.fovVertRad;
     dd.nearPlane = ci.nearPlane;
     dd.farPlane = ci.farPlane;
+    dd.ortho = ci.ortho;
     dd.frameTimeMs = g_ft.lastFrameMs;
     dd.sharpness = g_cfg.sharpness;
     dd.reset = ci.reset;
     dd.hasReprojMat = ci.hasReprojMat;
     memcpy(dd.reprojMat, ci.reprojMat, sizeof(dd.reprojMat));
 
+    SaveSceneBeforeAA(ds, dev, ctx, colorTex);
     if (backend->Draw(ctx, dd)) {
         g_ft.dlaaRanThisFrame = true;
         g_ft.totalDlaaFrames++;
@@ -728,7 +738,7 @@ static void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swa
     g_ft.dlaaPending = false;
     g_ft.lastSceneColor = nullptr;
     g_ft.lastSceneDepth = nullptr;
-    if (auto* st = swapchain->get_device()->get_private_data<DeviceState>()) { st->hdrScene = nullptr; st->hdrDepthW = st->hdrDepthH = 0; }
+    if (auto* st = swapchain->get_device()->get_private_data<DeviceState>()) { st->hdrScene = nullptr; st->hdr.preScene = nullptr; st->hdrDepthW = st->hdrDepthH = 0; }
 
     // Hook HWND once for main-thread IL2CPP execution
     if (!g_gameHwnd) {

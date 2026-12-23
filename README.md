@@ -92,7 +92,7 @@ Settings are saved automatically in `ReShade.ini` under `[signalis-dlaa]` (leavi
 
 1. **Unity IL2CPP Camera Bridge (`src/il2cpp_bridge.cpp`)**:
    - Connects directly to `GameAssembly.dll`'s IL2CPP C API on Unity's main thread (no BepInEx required).
-   - Automatically detects any active 3D perspective camera targeting `MainScreen` (e.g., `Camera_1` in top-down/isometric rooms, `Camera Snowstorm` in first-person segments) while ignoring all 2D/orthographic UI, VHS, and overlay cameras.
+   - Automatically detects the active 3D camera targeting `MainScreen`: the orthographic `Main Camera` used in normal gameplay, or a perspective one (e.g., `Camera_1` in cutscenes, `Camera Snowstorm` in first-person segments). The 2D UI, VHS, and overlay cameras are ignored: they are orthographic too, but the game never requests a depth texture on them.
    - Enables `DepthTextureMode.Depth | DepthTextureMode.MotionVectors`, applies Halton `(2, 3)` sub-pixel jitter to `Camera.projectionMatrix` (calibrated for Unity DX11's Y-inverted `RenderTexture`), preserves `Camera.nonJitteredProjectionMatrix`, and triggers temporal history resets on camera cuts/room transitions.
 2. **Luma-Style Hardware-Depth Motion Vector Fill (`MotionVectorFillCS`)**:
    - Because SIGNALIS's custom shaders don't populate Unity's `_CameraDepthTexture` prepass, Unity's built-in `Internal-MotionVectors` pass outputs zero MVs for static geometry.

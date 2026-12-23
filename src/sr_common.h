@@ -56,6 +56,7 @@ struct SRDrawData {
     float fovVertRad = 0.64577f; // ~37 deg
     float nearPlane = 0.3f;
     float farPlane = 50.0f;
+    bool ortho = false;
     float frameTimeMs = 16.666f;
     float sharpness = -1.0f; // < 0 disables sharpening
     bool reset = false;
