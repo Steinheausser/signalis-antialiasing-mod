@@ -31,7 +31,7 @@ A **ReShade 6.x Add-on** (inspired by [Luma-Framework](https://github.com/Filopp
 
 Download the ready-to-use release package from the **[GitHub Releases page](https://github.com/Steinheausser/signalis-antialiasing-mod/releases/latest)**:
 
-- **`SIGNALIS-DLAA-v1.0.0.zip`** includes:
+- **`SIGNALIS-DLAA-v1.1.0.zip`** includes:
   - `signalis-dlaa.addon64` — The ReShade add-on
   - `amd_fidelityfx_loader_dx12.dll` — AMD FidelityFX SDK 2.0 loader
   - `amd_fidelityfx_upscaler_dx12.dll` — AMD FidelityFX SDK 2.0 upscaler (FSR 4.1.2 + FSR 3.1.5)
@@ -53,7 +53,7 @@ This mod is designed and verified to work alongside **RenoDX HDR10**:
   - **[RHI — ReShade HDR Installer](https://github.com/RankFTW/RHI)** (automated 1-click installer for ReShade + RenoDX Unity Engine).
 
 ### Step 3: Install SIGNALIS Anti-Aliasing Mod
-1. Download **`SIGNALIS-DLAA-v1.0.0.zip`** from **[Releases](https://github.com/Steinheausser/signalis-antialiasing-mod/releases/latest)**.
+1. Download **`SIGNALIS-DLAA-v1.1.0.zip`** from **[Releases](https://github.com/Steinheausser/signalis-antialiasing-mod/releases/latest)**.
 2. Extract **`signalis-dlaa.addon64`**, **`amd_fidelityfx_loader_dx12.dll`**, and **`amd_fidelityfx_upscaler_dx12.dll`** directly into your SIGNALIS game directory (the same folder as `SIGNALIS.exe` and `dxgi.dll`).
 3. *(NVIDIA RTX users only)*: DLSS/DLAA automatically loads `_nvngx.dll` from your NVIDIA driver. No extra DLLs are required unless you want to drop a specific `nvngx_dlss.dll` / OptiScaler next to `SIGNALIS.exe`.
 
