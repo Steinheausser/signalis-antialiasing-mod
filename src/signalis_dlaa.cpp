@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 
 #define IMGUI_DISABLE_INCLUDE_IMCONFIG_H
@@ -25,6 +26,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -76,6 +79,9 @@ struct Config {
     float mvSignX = 1.0f;          // MotionVectorFillCS already outputs (prevPx - currPx) -> scale = +1
     float mvSignY = 1.0f;          // MotionVectorFillCS already outputs (prevPx - currPx) -> scale = +1
     int jitterLagFrames = 0;
+    bool hdrTargets = true;       // Promote the 8-bit/UNORM scene chain to FP16 (needs a restart)
+    float hdrBoost = 12.0f;       // Peak highlight gain on the 3D scene, 1 = off
+    float hdrBoostStart = 0.55f;  // Gamma-encoded brightness where the boost begins
 };
 
 static Config g_cfg;
@@ -83,7 +89,17 @@ static HMODULE g_hModule = nullptr;
 static std::wstring g_moduleDir;
 
 // ---- Per-Device Backends (avoids Unity's secondary video D3D11 device colliding with the main render device!) ----
+struct HdrBoost {
+    ComPtr<ID3D11ComputeShader> cs, csCover; ComPtr<ID3D11Buffer> cb;
+    ComPtr<ID3D11Texture2D> cover; ComPtr<ID3D11UnorderedAccessView> coverUav;
+    ComPtr<ID3D11Texture2D> in, out; ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11UnorderedAccessView> uav;
+    UINT w = 0, h = 0; bool failed = false; uint64_t runs = 0;
+};
+
 struct __declspec(uuid("A41B6F91-7C34-4B7E-9A15-5E8C31C0D4A2")) DeviceState {
+    HdrBoost hdr;
+    ID3D11Texture2D* hdrScene = nullptr; // identity only, valid within a frame
+    UINT hdrDepthW = 0, hdrDepthH = 0;
     std::mutex mtx;
     bool initialized = false;
     ID3D11Device* d3dDev = nullptr;
@@ -203,6 +219,9 @@ static void LoadConfig(reshade::api::effect_runtime* rt) {
     reshade::get_config_value(rt, kCfgSection, "Sharpness", g_cfg.sharpness);
     reshade::get_config_value(rt, kCfgSection, "JitterScale", g_cfg.jitterScale);
     reshade::get_config_value(rt, kCfgSection, "DLSSPreset", g_cfg.dlssPreset);
+    reshade::get_config_value(rt, kCfgSection, "HDRTargets", g_cfg.hdrTargets);
+    reshade::get_config_value(rt, kCfgSection, "HDRBoost", g_cfg.hdrBoost);
+    reshade::get_config_value(rt, kCfgSection, "HDRBoostStart", g_cfg.hdrBoostStart);
 }
 
 static void SaveConfig(reshade::api::effect_runtime* rt) {
@@ -212,6 +231,9 @@ static void SaveConfig(reshade::api::effect_runtime* rt) {
     reshade::set_config_value(rt, kCfgSection, "Sharpness", g_cfg.sharpness);
     reshade::set_config_value(rt, kCfgSection, "JitterScale", g_cfg.jitterScale);
     reshade::set_config_value(rt, kCfgSection, "DLSSPreset", g_cfg.dlssPreset);
+    reshade::set_config_value(rt, kCfgSection, "HDRTargets", g_cfg.hdrTargets);
+    reshade::set_config_value(rt, kCfgSection, "HDRBoost", g_cfg.hdrBoost);
+    reshade::set_config_value(rt, kCfgSection, "HDRBoostStart", g_cfg.hdrBoostStart);
 }
 
 static float HalfToFloat(uint16_t h) {
@@ -606,6 +628,8 @@ static void OnInitEffectRuntime(reshade::api::effect_runtime* runtime) {
     }
 }
 
+#include "upgrade.inl"
+#include "hdr_boost.inl"
 static bool InspectDrawForDLAA(reshade::api::command_list* cmd_list) {
     if (!g_cfg.enabled || g_cfg.backend == BackendType::Off) return false;
     auto* rDev = cmd_list->get_device();
@@ -682,12 +706,16 @@ static bool InspectDrawForDLAA(reshade::api::command_list* cmd_list) {
     return false;
 }
 
-static bool OnDraw(reshade::api::command_list* cmd, uint32_t, uint32_t, uint32_t, uint32_t) {
-    return InspectDrawForDLAA(cmd);
+static bool OnDraw(reshade::api::command_list* cmd, uint32_t vn, uint32_t, uint32_t, uint32_t) {
+    bool skip = InspectDrawForDLAA(cmd);
+    InspectDrawForHdr(cmd);
+    return skip;
 }
 
-static bool OnDrawIndexed(reshade::api::command_list* cmd, uint32_t, uint32_t, uint32_t, int32_t, uint32_t) {
-    return InspectDrawForDLAA(cmd);
+static bool OnDrawIndexed(reshade::api::command_list* cmd, uint32_t vn, uint32_t, uint32_t, int32_t, uint32_t) {
+    bool skip = InspectDrawForDLAA(cmd);
+    InspectDrawForHdr(cmd);
+    return skip;
 }
 
 static void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain, const reshade::api::rect*, const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
@@ -700,6 +728,7 @@ static void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swa
     g_ft.dlaaPending = false;
     g_ft.lastSceneColor = nullptr;
     g_ft.lastSceneDepth = nullptr;
+    if (auto* st = swapchain->get_device()->get_private_data<DeviceState>()) { st->hdrScene = nullptr; st->hdrDepthW = st->hdrDepthH = 0; }
 
     // Hook HWND once for main-thread IL2CPP execution
     if (!g_gameHwnd) {
@@ -772,6 +801,11 @@ static void OnDrawSettings(reshade::api::effect_runtime* runtime) {
     changed |= ImGui::SliderFloat("Jitter Scale", &g_cfg.jitterScale, 0.0f, 1.5f, "%.2f");
     changed |= ImGui::SliderFloat("RCAS Sharpness (<0 = Off)", &g_cfg.sharpness, -0.05f, 1.0f, "%.2f");
 
+    ImGui::Separator();
+    changed |= ImGui::Checkbox("Unclipped HDR scene (restart to apply)", &g_cfg.hdrTargets);
+    changed |= ImGui::SliderFloat("HDR Highlight Boost (1 = Off)", &g_cfg.hdrBoost, 1.0f, 20.0f, "%.1f");
+    changed |= ImGui::SliderFloat("HDR Boost Start", &g_cfg.hdrBoostStart, 0.2f, 0.9f, "%.2f");
+
     DeviceState* ds = g_primaryDeviceState;
     if (ds && ds->dlss && ds->dlss->IsSupported()) {
         const char* presets[] = { "Default", "Preset E", "Preset J", "Preset K" };
@@ -825,6 +859,7 @@ static void InitTestModeFromEnv() {
     if (GetEnvironmentVariableA("SIGNALIS_DLAA_MVSY", buf, sizeof(buf)) > 0) g_cfg.mvSignY = (float)atof(buf);
     if (GetEnvironmentVariableA("SIGNALIS_DLAA_LAG", buf, sizeof(buf)) > 0) g_cfg.jitterLagFrames = atoi(buf);
 
+    if (GetEnvironmentVariableA("SIGNALIS_DLAA_FRAMES", buf, sizeof(buf)) > 0) g_test.maxFrames = atoi(buf);
     std::string logPath = g_test.captureDir + "\\" + g_test.tag + ".log";
     fopen_s(&g_testLog, logPath.c_str(), "w");
     LogInfo("TEST MODE ENABLED: tag=%s scene=%s backend=%d lin=%d ds=(%.0f,%.0f) mvs=(%.0f,%.0f) lag=%d move=%d",
@@ -858,6 +893,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID) {
         reshade::register_event<reshade::addon_event::init_device>(SignalisDLAA::OnInitDevice);
         reshade::register_event<reshade::addon_event::destroy_device>(SignalisDLAA::OnDestroyDevice);
         reshade::register_event<reshade::addon_event::init_effect_runtime>(SignalisDLAA::OnInitEffectRuntime);
+        reshade::get_config_value(nullptr, SignalisDLAA::kCfgSection, "HDRTargets", SignalisDLAA::g_cfg.hdrTargets);
+        reshade::register_event<reshade::addon_event::create_resource>(SignalisDLAA::U_Create);
+        reshade::register_event<reshade::addon_event::init_resource>(SignalisDLAA::U_Init);
+        reshade::register_event<reshade::addon_event::destroy_resource>(SignalisDLAA::U_Destroy);
+        reshade::register_event<reshade::addon_event::create_resource_view>(SignalisDLAA::U_View);
         reshade::register_event<reshade::addon_event::draw>(SignalisDLAA::OnDraw);
         reshade::register_event<reshade::addon_event::draw_indexed>(SignalisDLAA::OnDrawIndexed);
         reshade::register_event<reshade::addon_event::present>(SignalisDLAA::OnPresent);

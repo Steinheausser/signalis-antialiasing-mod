@@ -46,7 +46,7 @@ static const char* kLinearToSrgbHLSL = R"(
 Texture2D<float4> srcTex : register(t0);
 RWTexture2D<float4> dstTex : register(u0);
 float3 LinToSrgb(float3 c) {
-    c = saturate(c);
+    c = max(c, 0.0); // UNORM targets clamp on write; FP16 ones keep HDR highlights
     return (c <= 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
 }
 [numthreads(8, 8, 1)]

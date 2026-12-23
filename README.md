@@ -76,7 +76,10 @@ SIGNALIS/
 #### Available Overlay Settings
 - **Enable DLAA**: Instant live on/off A/B toggle.
 - **Upscaler Backend**: `Auto (FSR 4 -> DLSS -> FSR 3.1)`, `FSR 4`, `DLSS`, `FSR 3.1`, or `Off`.
-- **Linearize LDR to FP16 HDR** *(default: On)*: Converts `MainScreen`'s `R8G8B8A8` buffer to linear FP16 before FSR 4 and back after for physically accurate anti-aliasing.
+- **Linearize LDR to FP16 HDR** *(default: On)*: Converts the game's gamma-encoded scene buffer to linear FP16 before FSR 4 and back after for physically accurate anti-aliasing.
+- **Unclipped HDR scene** *(default: On, restart to apply)*: The game renders in 8-bit and composites into `R16G16B16A16_UNORM`, which clips everything at SDR white before RenoDX sees it. This promotes those targets to FP16.
+- **HDR Highlight Boost** *(default: 12, 1 = Off)*: Expands the brightest parts of the 3D scene (lamps, screens) before bloom and CRT. 2D art, text and menus are not touched, and the boost fades out when much of the frame is bright. Needs RenoDX for real HDR output; leave its Tone Mapper off "Vanilla", which clips at Game Brightness.
+- **HDR Boost Start** *(default: 0.55)*: How bright a pixel must be before the boost begins.
 - **Jitter Scale** *(default: `1.00`)*: Scales Halton sub-pixel jitter amplitude (`0.00–1.50`).
 - **RCAS Sharpness** *(default: `-0.05` / Off)*: Set `≥ 0.0` to enable AMD RCAS sharpening (left off by default to avoid ringing on 360p pixel art).
 - **DLSS Preset** *(NVIDIA only)*: `Default`, `Preset E`, `Preset J`, or `Preset K`.

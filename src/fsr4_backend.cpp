@@ -19,7 +19,9 @@ static void FfxMessageCB(uint32_t type, const wchar_t* msg) {
 }
 
 static bool IsUnormColor(DXGI_FORMAT f) {
-    return f == DXGI_FORMAT_R8G8B8A8_UNORM ||
+    // FP16 scene targets are our own promoted 8-bit ones: still gamma-encoded, only unclipped
+    return f == DXGI_FORMAT_R16G16B16A16_TYPELESS || f == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+           f == DXGI_FORMAT_R8G8B8A8_UNORM ||
            f == DXGI_FORMAT_R8G8B8A8_TYPELESS ||
            f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
            f == DXGI_FORMAT_B8G8R8A8_UNORM ||
